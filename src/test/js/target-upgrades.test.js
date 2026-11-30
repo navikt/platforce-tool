@@ -61,7 +61,7 @@ test("upgrade button works without scan data, fetches only on open and drafts de
         ui.context.fetch = async (url, options) => {
             if (url.includes("upgrade-security")) return { ok: true, json: async () => ({ status: "IDLE" }) };
             calls++;
-            assert.equal(url, "/internal/api/target-versions/available?key=example%3Alibrary&currentVersion=1.0" + (type === "plugin" || type === "node" ? `&kind=${type}` : ""));
+            assert.equal(url, "/internal/api/target-versions/available?key=example%3Alibrary&currentVersion=1.0" + (type !== "dependency" ? `&kind=${type}` : ""));
             assert.equal(options.cache, "no-store");
             return { ok: true, json: async () => result };
         };
@@ -261,7 +261,7 @@ test("usage crosshair loses only its center circle for undeclared targets after 
 
 function bulkApp(dependencies, type = "dependency") {
     const ui = app();
-    if (type === "node") {
+    if (type === "node" || type === "platform_bom") {
         vm.runInContext(readFileSync(resolve(__dirname, "../../main/resources/gui/js/targets.js"), "utf8"), ui.context);
     }
     const button = element("button");
@@ -275,16 +275,17 @@ function bulkApp(dependencies, type = "dependency") {
     const messages = [];
     let renders = 0;
     ui.context.document.getElementById = id => {
-        assert.equal(id, type === "node" ? "upgradeAllNodeDependencies" : "upgradeAllDependencies");
+        assert.equal(id, type === "node" ? "upgradeAllNodeDependencies" : type === "platform_bom" ? "upgradeAllPlatformBoms" : "upgradeAllDependencies");
         return button;
     };
     ui.context.document.querySelectorAll = selector => {
-        assert.equal(selector, type === "node" ? "#nodeTable .target-row" : "#depsTable .target-row");
+        assert.equal(selector, type === "node" ? "#nodeTable .target-row" : type === "platform_bom" ? "#platformBomsTable .target-row" : "#depsTable .target-row");
         return rows;
     };
     ui.context.targetScanGeneration = 0;
     ui.context.targetState = {
-        dependencies: type === "node" ? { "example:untouched": "1.0" } : { ...dependencies },
+        dependencies: type === "dependency" ? { ...dependencies } : { "example:untouched": "1.0" },
+        platformBoms: type === "platform_bom" ? { ...dependencies } : {},
         nodeDependencies: type === "node" ? { ...dependencies } : {},
         nodeTransientDependencies: new Set(),
         drafted: new Set(),
@@ -355,6 +356,37 @@ test("Node Upgrade all uses npm metadata and drafts scoped packages and override
     assert.equal(ui.messages[0][1], true);
 });
 
+test("Platform BOM Upgrade all uses Maven maturity policy and drafts only BOM targets including ignored ordinary coordinates", async () => {
+    const ui = bulkApp({ "example:bom": "1.0", "example:unknown": "2.0", "example:failed": "3.0" }, "platform_bom");
+    ui.context.ignoredDependencies = ["example:bom"];
+    const calls = [];
+    ui.context.fetch = async (url, options) => {
+        calls.push(url);
+        assert.equal(options.cache, "no-store");
+        const query = new URL(url, "http://localhost").searchParams;
+        assert.equal(query.get("kind"), "platform_bom");
+        const key = query.get("key");
+        if (key === "example:failed") return { ok: false, json: async () => ({ error: "Maven unavailable" }) };
+        return { ok: true, json: async () => ({ versions: [
+            { version: "9.0", majorUpgrade: true, releaseDate: "2024-01-01T00:00:00Z" },
+            { version: "1.99-RC1", prerelease: true, releaseDate: "2024-01-01T00:00:00Z" },
+            { version: "1.98", young: true, releaseDate: "2026-11-29T00:00:00Z" },
+            ...(key === "example:unknown" ? [{ version: "2.9" }] : []),
+            { version: key === "example:bom" ? "1.9" : "2.8", young: false, releaseDate: "2024-01-01T00:00:00Z" }
+        ] }) };
+    };
+    await ui.context.upgradeAllPlatformBoms();
+    assert.equal(calls.length, 3);
+    assert.deepEqual(ui.context.targetState.platformBoms, { "example:bom": "1.9", "example:unknown": "2.8", "example:failed": "3.0" });
+    assert.deepEqual(ui.context.targetState.dependencies, { "example:untouched": "1.0" });
+    assert.deepEqual(ui.context.targetState.nodeDependencies, {});
+    assert.deepEqual([...ui.context.targetState.drafted], ["PLATFORM_BOM:example:bom", "PLATFORM_BOM:example:unknown"]);
+    assert.match(ui.messages[0][0], /example:unknown 2.9: skipped because its release date is unknown/);
+    assert.match(ui.messages[0][0], /example:failed: Maven unavailable/);
+    assert.equal(ui.messages[0][1], false);
+    assert.equal(ui.renders(), 1);
+});
+
 test("Node Upgrade all skips ignored packages, reports unknown dates and failures, and retains successful drafts", async () => {
     const ui = bulkApp({ ignored: "1.0.0", unknown: "1.0.0", failed: "1.0.0", good: "1.0.0" }, "node");
     ui.context.ignoredDependencies = ["ignored"];
@@ -378,36 +410,39 @@ test("Node Upgrade all skips ignored packages, reports unknown dates and failure
     assert.equal(ui.messages[0][1], false);
 });
 
-test("Node Upgrade all protects concurrent edits, removals and saves and prevents duplicate starts", async () => {
-    for (const change of ["edit", "save", "remove"]) {
-        const ui = bulkApp({ package: "1.0.0" }, "node");
-        ui.button.innerHTML = "<svg>upgrade icon</svg>";
-        let finish;
-        let calls = 0;
-        ui.context.fetchAvailableUpgrades = () => {
-            calls++;
-            return new Promise(resolve => {
-                finish = () => resolve({ versions: [{ version: "1.1.0", releaseDate: "2024-01-01T00:00:00Z", young: false }] });
-            });
-        };
-        const pending = ui.context.upgradeAllNodeDependencies();
-        assert.equal(ui.button.disabled, true);
-        assert.equal(ui.button.getAttribute("aria-busy"), "true");
-        assert.match(ui.button.innerHTML, /class="spinner"/);
-        await ui.context.upgradeAllNodeDependencies();
-        assert.equal(calls, 1);
-        if (change === "save") ui.context.targetScanGeneration++;
-        if (change === "edit") ui.rows[0].querySelector(".version").value = "1.5.0";
-        if (change === "remove") ui.rows[0].isConnected = false;
-        finish();
-        await pending;
-        assert.equal(ui.context.targetState.drafted.size, 0);
-        assert.equal(ui.context.targetState.nodeDependencies.package, "1.0.0");
-        assert.equal(ui.renders(), 0);
-        assert.equal(ui.messages[0][1], false);
-        assert.equal(ui.button.innerHTML, "<svg>upgrade icon</svg>");
-        assert.equal(ui.button.disabled, false);
-        assert.equal(ui.button.getAttribute("aria-busy"), "false");
+test("Node and Platform BOM Upgrade all protect concurrent edits removals and saves and prevent duplicate starts", async () => {
+    for (const [type, action, field] of [["node", "upgradeAllNodeDependencies", "nodeDependencies"],
+        ["platform_bom", "upgradeAllPlatformBoms", "platformBoms"]]) {
+        for (const change of ["edit", "save", "remove"]) {
+            const ui = bulkApp({ package: "1.0.0" }, type);
+            ui.button.innerHTML = "<svg>upgrade icon</svg>";
+            let finish;
+            let calls = 0;
+            ui.context.fetchAvailableUpgrades = () => {
+                calls++;
+                return new Promise(resolve => {
+                    finish = () => resolve({ versions: [{ version: "1.1.0", releaseDate: "2024-01-01T00:00:00Z", young: false }] });
+                });
+            };
+            const pending = ui.context[action]();
+            assert.equal(ui.button.disabled, true);
+            assert.equal(ui.button.getAttribute("aria-busy"), "true");
+            assert.match(ui.button.innerHTML, /class="spinner"/);
+            await ui.context[action]();
+            assert.equal(calls, 1);
+            if (change === "save") ui.context.targetScanGeneration++;
+            if (change === "edit") ui.rows[0].querySelector(".version").value = "1.5.0";
+            if (change === "remove") ui.rows[0].isConnected = false;
+            finish();
+            await pending;
+            assert.equal(ui.context.targetState.drafted.size, 0);
+            assert.equal(ui.context.targetState[field].package, "1.0.0");
+            assert.equal(ui.renders(), 0);
+            assert.equal(ui.messages[0][1], false);
+            assert.equal(ui.button.innerHTML, "<svg>upgrade icon</svg>");
+            assert.equal(ui.button.disabled, false);
+            assert.equal(ui.button.getAttribute("aria-busy"), "false");
+        }
     }
 });
 

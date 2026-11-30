@@ -63,7 +63,7 @@ class AutoProcessTest {
             current: String,
             kind: String,
         ): AvailableVersions {
-            record("available:${if (kind == "node") "node:" else ""}$key")
+            record("available:${if (kind == "dependency") "" else "$kind:"}$key")
             val nextVersion = if (kind == "node") "1.2.0" else "1.2"
             return AvailableVersions(
                 key,
@@ -347,11 +347,53 @@ class AutoProcessTest {
     }
 
     @Test
+    fun `Auto upgrades BOM only targets independently and saves before coverage scans and repository writes`() {
+        val key = "example:bom"
+        val operations =
+            Operations().apply {
+                stored =
+                    stored.copy(
+                        dependencies = mutableMapOf(),
+                        platformBoms = mutableMapOf(key to "1.0"),
+                        ignoredDependencies = setOf(key),
+                    )
+                onDependencies = { assertEquals("1.2", stored.platformBoms[key]) }
+                onPullRequest = { assertEquals("1.2", stored.platformBoms[key]) }
+            }
+        val executor = QueuedExecutor()
+        val service = AutoProcessService(MemoryAutoRunStore(), AutoWorkflow(operations), executor)
+        service.start("alice")
+        executor.runNext()
+        assertEquals(AutoRunStatus.COMPLETED, service.snapshot().run?.status)
+        assertEquals(mapOf(key to "1.2"), operations.stored.platformBoms)
+        assertTrue(operations.stored.dependencies.isEmpty())
+        assertEquals(mapOf("example.plugin" to "2.0"), operations.stored.plugins)
+        assertEquals(
+            listOf(
+                "targets:alice",
+                "available:platform_bom:$key",
+                "save:alice",
+                "dependencies",
+                "boms",
+                "plugins",
+                "node",
+                "refresh",
+                "pr:example/current",
+                "pr:example/updated",
+            ),
+            operations.calls,
+        )
+        val draft = service.snapshot().logs.single { it.step == "Draft latest stable non-major versions" }
+        assertTrue(draft.details!!.contains("BOM:$key: 1.0 -> 1.2"))
+    }
+
+    @Test
     fun `auto skips young and undated releases and warns when missing dates change its selection`() {
         listOf(false, true).forEach { unknown ->
             val operations =
                 Operations().apply {
                     stored.nodeDependencies["parent"] = "1.0.0"
+                    stored.platformBoms["example:bom"] = "1.0"
                     upgradeYoung = !unknown
                     if (unknown) upgradeReleaseDate = null
                 }
@@ -362,11 +404,13 @@ class AutoProcessTest {
             assertFalse(operations.calls.any { it.startsWith("save:") })
             assertEquals("1.0", operations.stored.dependencies["example:library"])
             assertEquals("1.0.0", operations.stored.nodeDependencies["parent"])
+            assertEquals("1.0", operations.stored.platformBoms["example:bom"])
             assertEquals(AutoRunStatus.COMPLETED, service.snapshot().run?.status)
             val report = service.snapshot().logs.single { it.step == "Draft latest stable non-major versions" }
             if (unknown) {
                 assertTrue(report.message.contains("release-date warnings"))
                 assertTrue(report.details!!.contains("Warning: example:library 1.2 skipped because its release date is unknown."))
+                assertTrue(report.details!!.contains("Warning: BOM:example:bom 1.2 skipped because its release date is unknown."))
             } else {
                 assertNull(report.details)
             }

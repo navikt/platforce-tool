@@ -88,6 +88,7 @@ class AutoWorkflow(
             state = original.snapshot()
             for ((kind, targets) in listOf(
                 "dependency" to original.dependencies.filterKeys { it !in original.ignoredDependencies },
+                "platform_bom" to original.platformBoms,
                 "node" to original.nodeDependencies,
             )) {
                 targets.toSortedMap().forEach { (key, current) ->
@@ -95,12 +96,23 @@ class AutoWorkflow(
                     val available = operations.available(username, key, current, kind)
                     val next = latestStableNonMajor(available, kind = kind)
                     val withoutDateCheck = latestStableNonMajor(available, requireReleaseDate = false, kind = kind)
-                    val label = if (kind == "node") "npm:$key" else key
+                    val label =
+                        when (kind) {
+                            "node" -> "npm:$key"
+                            "platform_bom" -> "BOM:$key"
+                            else -> key
+                        }
                     if (withoutDateCheck != null && withoutDateCheck != next) {
                         warnings += "Warning: $label $withoutDateCheck skipped because its release date is unknown."
                     }
                     if (next != null) {
-                        (if (kind == "node") state.nodeDependencies else state.dependencies)[key] = next
+                        val updatedTargets =
+                            when (kind) {
+                                "node" -> state.nodeDependencies
+                                "platform_bom" -> state.platformBoms
+                                else -> state.dependencies
+                            }
+                        updatedTargets[key] = next
                         changes += "$label: $current -> $next"
                     }
                 }

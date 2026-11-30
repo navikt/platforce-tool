@@ -84,6 +84,9 @@ test("Platform BOMs have their own initially hidden scan status before their tar
     assert.match(section, /id="bomScanStatus" class="target-scan-details" role="status" aria-live="polite" hidden/);
     assert.ok(section.indexOf('id="bomScanStatus"') < section.indexOf('id="platformBomsTable"'));
     assert.doesNotMatch(section, /id="targetScanDetails"/);
+    assert.match(section, /id="upgradeAllPlatformBoms" class="icon-btn target-upgrade-all"/);
+    assert.match(section, /aria-label="Upgrade all Platform BOMs within the current major version, released at least one week ago"/);
+    assert.match(section, /M8 20h8V11h5L12 3 3 11h5z/);
     assert.equal(html.split('id="bomScanStatus"').length - 1, 1);
 });
 

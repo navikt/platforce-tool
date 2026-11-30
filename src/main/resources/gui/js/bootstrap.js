@@ -105,6 +105,9 @@ document.getElementById("upgradeAllDependencies")
 document.getElementById("upgradeAllNodeDependencies")
     .addEventListener("click", upgradeAllNodeDependencies);
 
+document.getElementById("upgradeAllPlatformBoms")
+    .addEventListener("click", upgradeAllPlatformBoms);
+
 document
     .getElementById("saveIgnored")
     .addEventListener("click", async () => {

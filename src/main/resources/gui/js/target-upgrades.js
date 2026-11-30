@@ -9,7 +9,7 @@ function targetUpgradeButtonHtml() {
 
 async function fetchAvailableUpgrades(key, currentVersion, type = "dependency") {
     const response = await fetch(
-        `/internal/api/target-versions/available?key=${encodeURIComponent(key)}&currentVersion=${encodeURIComponent(currentVersion)}${type === "plugin" || type === "node" ? `&kind=${type}` : ""}`,
+        `/internal/api/target-versions/available?key=${encodeURIComponent(key)}&currentVersion=${encodeURIComponent(currentVersion)}${type !== "dependency" ? `&kind=${type}` : ""}`,
         { cache: "no-store" }
     );
     const result = await response.json();
@@ -25,22 +25,27 @@ async function upgradeAllNodeDependencies() {
     return upgradeAllTargets("node");
 }
 
+async function upgradeAllPlatformBoms() {
+    return upgradeAllTargets("platform_bom");
+}
+
 async function upgradeAllTargets(type) {
     const node = type === "node";
-    const button = document.getElementById(node ? "upgradeAllNodeDependencies" : "upgradeAllDependencies");
+    const bom = type === "platform_bom";
+    const button = document.getElementById(node ? "upgradeAllNodeDependencies" : bom ? "upgradeAllPlatformBoms" : "upgradeAllDependencies");
     if (button.disabled) return;
     const original = button.innerHTML;
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
     button.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
     const generation = targetScanGeneration;
-    const rows = Array.from(document.querySelectorAll(node ? "#nodeTable .target-row" : "#depsTable .target-row"))
+    const rows = Array.from(document.querySelectorAll(node ? "#nodeTable .target-row" : bom ? "#platformBomsTable .target-row" : "#depsTable .target-row"))
         .map(row => ({
             row,
             key: row.querySelector(".key")?.value.trim(),
             version: row.querySelector(".version")?.value.trim()
         }))
-        .filter(target => target.key && target.version && !ignoredDependencies.includes(target.key));
+        .filter(target => target.key && target.version && (bom || !ignoredDependencies.includes(target.key)));
     const upgrades = [];
     const errors = [];
     closeTargetSaveMessage(true);
@@ -81,7 +86,7 @@ async function upgradeAllTargets(type) {
                 errors.push(`${target.key}: changed during lookup; skipped.`);
                 continue;
             }
-            const targets = node ? targetState.nodeDependencies : targetState.dependencies;
+            const targets = node ? targetState.nodeDependencies : bom ? targetState.platformBoms : targetState.dependencies;
             targets[target.key] = target.next;
             targetState.drafted.add(`${type.toUpperCase()}:${target.key}`);
             changes.push(`${target.key} ${target.version} -> ${target.next}`);

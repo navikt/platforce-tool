@@ -154,6 +154,29 @@ class AvailableVersionsTest {
         }.build()
 
     @Test
+    fun `BOM upgrades use Maven publication dates and the same seven day boundary`() {
+        val time = Instant.parse("2026-11-30T12:00:00Z").toEpochMilli()
+        val service =
+            AvailableVersionsService(
+                client(release = { url ->
+                    val age = TimeUnit.DAYS.toMillis(7) - if ("/1.3/" in url) 1000 else 0
+                    200 to DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochMilli(time - age).atZone(ZoneOffset.UTC))
+                }) { url ->
+                    assertTrue(url.startsWith("https://repo.maven.apache.org/maven2/example/bom/"))
+                    200 to metadata("1.0", "1.2", "1.3", "1.4-RC1", "2.0")
+                },
+            ) { time }
+        val result = service.available("alice", "example:bom", "1.0", "platform_bom")
+        assertEquals(listOf("2.0", "1.4-RC1", "1.3", "1.2"), result.versions.map { it.version })
+        assertTrue(result.versions.first().majorUpgrade)
+        assertTrue(result.versions.single { it.version == "1.4-RC1" }.prerelease)
+        assertTrue(result.versions.single { it.version == "1.3" }.young)
+        val mature = result.versions.single { it.version == "1.2" }
+        assertFalse(mature.young)
+        assertEquals("2026-11-23T12:00:00Z", mature.releaseDate)
+    }
+
+    @Test
     fun `release dates distinguish young versions at the exact seven day boundary and age cached results`() {
         var time = Instant.parse("2026-11-16T12:00:00Z").toEpochMilli()
         val initial = time
