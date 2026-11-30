@@ -3,6 +3,7 @@ const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { spawnSync } = require("node:child_process");
 const { html } = require("./gui-scripts");
 
 function app(fetch, confirmedIdle = true) {
@@ -490,6 +491,112 @@ function historySnapshot() {
 function runGroup(ui, id) {
     return ui.get("autoProcessLogs").children.find(group => group.dataset.runId === id);
 }
+
+test("completed Auto runs expose a stable gh copy button scoped to their deduplicated PRs", async () => {
+    const snapshot = historySnapshot();
+    snapshot.logs.push(
+        logEntry(5, { runId: olderRunId, url: "https://github.com/example/first/pull/12" }),
+        logEntry(6, { runId: olderRunId, url: "https://github.com/example/first/pull/12" }),
+        logEntry(7, { runId: latestRunId, url: "https://github.com/example/second/pull/34" })
+    );
+    const ui = app(async () => ({ ok: true, json: async () => snapshot }));
+    let copied;
+    ui.context.navigator = { clipboard: { writeText: async text => { copied = text; } } };
+    await ui.context.loadAutoProcess();
+    const actions = runGroup(ui, olderRunId).children[2];
+    assert.equal(actions.hidden, false);
+    const [button, description, feedback] = actions.children;
+    assert.equal(button.textContent, "gh");
+    assert.equal(button.children[0].src, "/internal/gui/icons/files.svg");
+    assert.match(button.attributes["aria-label"], /Copy squash merge commands for this Auto process/);
+    assert.match(description.textContent, /Prompts before bypassing/);
+    await button.onclick();
+    assert.equal((copied.match(/gh pr merge/g) || []).length, 1);
+    assert.match(copied, /https:\/\/github.com\/example\/first\/pull\/12/);
+    assert.doesNotMatch(copied, /second/);
+    assert.equal(feedback.hidden, false);
+    assert.equal(runGroup(ui, latestRunId).children[2].hidden, true);
+    await ui.context.loadAutoProcess();
+    assert.equal(runGroup(ui, olderRunId).children[2].children[0], button);
+    snapshot.run.status = "COMPLETED";
+    await ui.context.loadAutoProcess();
+    assert.equal(runGroup(ui, latestRunId).children[2].hidden, false);
+    await runGroup(ui, latestRunId).children[2].children[0].onclick();
+    assert.match(copied, /second\/pull\/34/);
+    assert.doesNotMatch(copied, /first/);
+});
+
+test("Auto merge actions stay hidden without PRs or for non-completed runs", async () => {
+    for (const status of ["RUNNING", "STOPPED", "FAILED", "INTERRUPTED", "COMPLETED"]) {
+        const snapshot = processSnapshot(status, [logEntry(1, status === "COMPLETED" ? {} :
+            { url: "https://github.com/example/repo/pull/1" })]);
+        const ui = app(async () => ({ ok: true, json: async () => snapshot }));
+        await ui.context.loadAutoProcess();
+        assert.equal(runGroup(ui, "run-1").children[2].hidden, true);
+    }
+});
+
+test("Auto merge clipboard failures show the manual command and preserve the copy control", async () => {
+    const snapshot = processSnapshot("COMPLETED", [logEntry(1, { url: "https://github.com/example/repo/pull/1" })]);
+    const ui = app(async () => ({ ok: true, json: async () => snapshot }));
+    ui.context.navigator = { clipboard: { writeText: async () => { throw new Error("Permission denied"); } } };
+    await ui.context.loadAutoProcess();
+    const actions = runGroup(ui, "run-1").children[2];
+    await actions.children[0].onclick();
+    assert.match(actions.children[2].textContent, /Could not copy to clipboard. Copy manually:/);
+    assert.match(actions.children[2].textContent, /gh pr merge/);
+    assert.equal(actions.children[2].hidden, false);
+    assert.equal(actions.children[0].disabled, undefined);
+});
+
+test("copied Auto merge script defaults to squash auto-merge and requires exact explicit admin consent", () => {
+    const ui = app();
+    const command = ui.context.autoMergeCommand([
+        { url: "https://github.com/example/first/pull/12" },
+        { url: "https://github.com/example/second/pull/34" }
+    ]);
+    for (const [input, mode, count] of [["\n", "--auto", 2], ["BYPASS\n", "--admin", 2],
+        ["yes\n", null, 0], ["bypass\n", null, 0], ["", null, 0]]) {
+        const result = spawnSync("bash", ["-c", `gh() { printf 'MERGE:%s\\n' "$*"; }\n${command}`], { input, encoding: "utf8" });
+        const calls = result.stdout.split("\n").filter(line => line.includes("MERGE:"));
+        assert.equal(calls.length, count);
+        if (mode) {
+            assert.equal(result.status, 0);
+            assert.ok(calls.every(line => line.includes(`--squash ${mode}`)));
+            assert.match(calls[0], /first\/pull\/12/);
+            assert.match(calls[1], /second\/pull\/34/);
+        } else {
+            assert.notEqual(result.status, 0);
+        }
+    }
+    const failed = spawnSync("bash", ["-c", `gh() { printf 'FAILED:%s\\n' "$*"; return 1; }\n${command}`],
+        { input: "\n", encoding: "utf8" });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stdout, /FAILED:pr merge https:\/\/github.com\/example\/first/);
+    assert.doesNotMatch(failed.stdout, /FAILED:.*second/);
+});
+
+test("Auto merge commands reject URLs containing shell syntax or untrusted destinations", () => {
+    const ui = app();
+    for (const url of ["https://github.com/example/repo';echo bad;/pull/1",
+        "https://github.com/example/$(whoami)/pull/1", "https://evil.test/example/repo/pull/1",
+        "https://user:pass@github.com/example/repo/pull/1", "https://github.com/example/repo/pull/1?x=y",
+        "https://github.com/example/repo/pull/1#fragment"]) {
+        assert.throws(() => ui.context.autoMergeCommand([{ url }]), /Invalid pull request link/);
+    }
+});
+
+test("Auto merge script handles all 25 repositories without including duplicates", () => {
+    const ui = app();
+    const entries = Array.from({ length: 25 }, (_, index) => ({ url: `https://github.com/example/repo-${index}/pull/${index + 1}` }));
+    const command = ui.context.autoMergeCommand([...entries, entries[0]]);
+    const result = spawnSync("bash", ["-c", `gh() { printf '\\nMERGE:%s\\n' "$*"; }\n${command}`],
+        { input: "\n", encoding: "utf8" });
+    assert.equal(result.status, 0);
+    const calls = result.stdout.split("\n").filter(line => line.startsWith("MERGE:"));
+    assert.equal(calls.length, 25);
+    entries.forEach((entry, index) => assert.equal(calls[index], `MERGE:pr merge ${entry.url} --squash --auto`));
+});
 
 test("Auto groups chronological logs in newest-first run sections with start/end headers and only older-run trash buttons", async () => {
     const snapshot = historySnapshot();

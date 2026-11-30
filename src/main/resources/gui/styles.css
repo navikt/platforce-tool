@@ -164,6 +164,20 @@ body {
     padding: 0 14px;
 }
 
+.auto-merge-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    font-size: 12px;
+    color: #607080;
+}
+
+.auto-merge-actions[hidden] {
+    display: none;
+}
+
 .auto-run .auto-run-delete {
     position: absolute;
     top: 8px;

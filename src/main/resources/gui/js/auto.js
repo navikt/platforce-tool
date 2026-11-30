@@ -229,11 +229,17 @@ function autoLogPresentation(entry) {
     return { message, details };
 }
 
-function autoPullRequestLink(value) {
+function autoPullRequestUrl(value) {
     const url = new URL(value);
-    if (url.protocol !== "https:" || url.hostname !== "github.com" || !/^\/[^/]+\/[^/]+\/pull\/\d+$/.test(url.pathname)) {
+    if (url.origin !== "https://github.com" || url.username || url.password || url.search || url.hash ||
+        !/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(url.pathname)) {
         throw new Error("Invalid pull request link in Auto log");
     }
+    return url;
+}
+
+function autoPullRequestLink(value) {
+    const url = autoPullRequestUrl(value);
     const [, owner, repository, , number] = url.pathname.split("/");
     const link = document.createElement("a");
     link.href = url.href;
@@ -250,6 +256,42 @@ function autoPullRequestLink(value) {
     icon.setAttribute("aria-hidden", "true");
     link.appendChild(icon);
     return link;
+}
+
+function autoMergeCommand(entries) {
+    const urls = [...new Set(entries.filter(entry => entry.url).map(entry => autoPullRequestUrl(entry.url).href))];
+    if (!urls.length) return "";
+    return [
+        "(",
+        `  printf '%s\\n' 'Squash merge ${urls.length} Auto pull request(s). Required approvals are not granted by this command.'`,
+        "  printf '%s' 'Enter for normal auto-merge, or type BYPASS to bypass branch protections using admin permissions: '",
+        "  read -r platforce_merge_choice &&",
+        '  case "$platforce_merge_choice" in',
+        "    BYPASS) platforce_merge_mode=--admin ;;",
+        '    "") platforce_merge_mode=--auto ;;',
+        "    *) printf '%s\\n' 'Cancelled.'; exit 1 ;;",
+        "  esac &&",
+        urls.map(url => `  gh pr merge '${url}' --squash "$platforce_merge_mode"`).join(" &&\n"),
+        ")"
+    ].join("\n");
+}
+
+function updateAutoMergeActions(group, run, entries) {
+    const command = run.status === "COMPLETED" ? autoMergeCommand(entries) : "";
+    if (group.mergeCommand === command) return;
+    group.mergeCommand = command;
+    group.mergeActions.replaceChildren();
+    group.mergeActions.hidden = !command;
+    if (!command) return;
+    const feedback = document.createElement("span");
+    feedback.className = "deployment-copy-feedback";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    feedback.hidden = true;
+    const button = deploymentCopyButton("gh", command, feedback, null, "Copy squash merge commands for this Auto process");
+    const description = document.createElement("span");
+    description.textContent = "Squash auto-merge PRs. Prompts before bypassing branch protections; stops on the first failure.";
+    group.mergeActions.append(button, description, feedback);
 }
 
 function autoLogReport(text) {
@@ -348,8 +390,11 @@ function createAutoRunGroup(run) {
         event.stopPropagation();
         return deleteAutoRun(run.id);
     });
-    section.append(details, remove);
-    return { section, details, heading, body, remove, headerKey: null };
+    const mergeActions = document.createElement("div");
+    mergeActions.className = "auto-merge-actions";
+    mergeActions.hidden = true;
+    section.append(details, remove, mergeActions);
+    return { section, details, heading, body, remove, mergeActions, headerKey: null };
 }
 
 function updateAutoRunButtons() {
@@ -385,6 +430,7 @@ function renderAutoRunGroups(current) {
         const run = autoRuns.get(id);
         if (!autoRunNodes.has(id)) autoRunNodes.set(id, createAutoRunGroup(run));
         const group = autoRunNodes.get(id);
+        updateAutoMergeActions(group, run, grouped.get(id));
         const headerKey = JSON.stringify([run.status, run.startedAt, run.finishedAt]);
         if (headerKey !== group.headerKey) {
             const title = document.createElement("span");

@@ -231,13 +231,13 @@ function showDeploymentFeedback(banner, text, success = true, url = null) {
     if (success) deploymentBannerTimers.set(banner, setTimeout(() => { banner.hidden = true; }, 6000));
 }
 
-function deploymentCopyButton(label, text, feedback, repository) {
+function deploymentCopyButton(label, text, feedback, repository, accessibleLabel) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "pr-button deployment-copy";
     button.textContent = label;
     button.title = text;
-    button.setAttribute("aria-label", `Copy ${label === "gh all" ? "all rebuild commands" :
+    button.setAttribute("aria-label", accessibleLabel || `Copy ${label === "gh all" ? "all rebuild commands" :
         label === "gh" ? "rebuild command" : "rebuild targets"} for ${repository}`);
     const icon = document.createElement("img");
     icon.src = "/internal/gui/icons/files.svg";
@@ -252,7 +252,7 @@ function deploymentCopyButton(label, text, feedback, repository) {
             await navigator.clipboard.writeText(text);
             showDeploymentFeedback(feedback, `${text} copied into clipboard`);
         } catch (failure) {
-            console.error("Could not copy rebuild text", failure);
+            console.error("Could not copy text", failure);
             showDeploymentFeedback(feedback, `Could not copy to clipboard. Copy manually: ${text}`, false);
         }
     };
