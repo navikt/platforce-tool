@@ -277,7 +277,7 @@ function autoMergeCommand(entries) {
 }
 
 function updateAutoMergeActions(group, run, entries) {
-    const command = run.status === "COMPLETED" ? autoMergeCommand(entries) : "";
+    const command = run.id === autoProcessRun?.id && run.status === "COMPLETED" ? autoMergeCommand(entries) : "";
     if (group.mergeCommand === command) return;
     group.mergeCommand = command;
     group.mergeActions.replaceChildren();

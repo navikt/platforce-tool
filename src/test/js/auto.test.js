@@ -492,43 +492,51 @@ function runGroup(ui, id) {
     return ui.get("autoProcessLogs").children.find(group => group.dataset.runId === id);
 }
 
-test("completed Auto runs expose a stable gh copy button scoped to their deduplicated PRs", async () => {
+test("only the latest completed Auto run exposes a stable gh copy button scoped to its deduplicated PRs", async () => {
     const snapshot = historySnapshot();
     snapshot.logs.push(
         logEntry(5, { runId: olderRunId, url: "https://github.com/example/first/pull/12" }),
         logEntry(6, { runId: olderRunId, url: "https://github.com/example/first/pull/12" }),
-        logEntry(7, { runId: latestRunId, url: "https://github.com/example/second/pull/34" })
+        logEntry(7, { runId: latestRunId, url: "https://github.com/example/second/pull/34" }),
+        logEntry(8, { runId: latestRunId, url: "https://github.com/example/second/pull/34" })
     );
     const ui = app(async () => ({ ok: true, json: async () => snapshot }));
     let copied;
     ui.context.navigator = { clipboard: { writeText: async text => { copied = text; } } };
     await ui.context.loadAutoProcess();
-    const actions = runGroup(ui, olderRunId).children[2];
+    assert.equal(runGroup(ui, olderRunId).children[2].hidden, true);
+    assert.equal(runGroup(ui, latestRunId).children[2].hidden, true);
+    snapshot.run.status = "COMPLETED";
+    await ui.context.loadAutoProcess();
+    const actions = runGroup(ui, latestRunId).children[2];
     assert.equal(actions.hidden, false);
     const [button] = actions.children;
-    const feedback = runGroup(ui, olderRunId).children[3];
+    const feedback = runGroup(ui, latestRunId).children[3];
     assert.equal(actions.children.length, 1);
     assert.equal(button.textContent, "gh");
     assert.equal(button.children[0].src, "/internal/gui/icons/files.svg");
     assert.match(button.attributes["aria-label"], /Copy squash merge commands for this Auto process/);
-    assert.doesNotMatch(runGroup(ui, olderRunId).textContent, /Squash auto-merge PRs/);
+    assert.doesNotMatch(runGroup(ui, latestRunId).textContent, /Squash auto-merge PRs/);
     const css = readFileSync(resolve(__dirname, "../../main/resources/gui/styles.css"), "utf8");
     assert.match(css, /\.auto-merge-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*8px;[^}]*right:\s*48px;/);
     assert.match(css, /\.auto-run-summary\s*\{[^}]*padding:\s*12px 124px 12px 14px;/);
     await button.onclick();
     assert.equal((copied.match(/gh pr merge/g) || []).length, 1);
-    assert.match(copied, /https:\/\/github.com\/example\/first\/pull\/12/);
-    assert.doesNotMatch(copied, /second/);
-    assert.equal(feedback.hidden, false);
-    assert.equal(runGroup(ui, latestRunId).children[2].hidden, true);
-    await ui.context.loadAutoProcess();
-    assert.equal(runGroup(ui, olderRunId).children[2].children[0], button);
-    snapshot.run.status = "COMPLETED";
-    await ui.context.loadAutoProcess();
-    assert.equal(runGroup(ui, latestRunId).children[2].hidden, false);
-    await runGroup(ui, latestRunId).children[2].children[0].onclick();
-    assert.match(copied, /second\/pull\/34/);
+    assert.match(copied, /https:\/\/github.com\/example\/second\/pull\/34/);
     assert.doesNotMatch(copied, /first/);
+    assert.equal(feedback.hidden, false);
+    await ui.context.loadAutoProcess();
+    assert.equal(runGroup(ui, latestRunId).children[2].children[0], button);
+    const next = { ...snapshot.run, id: "next-run", status: "RUNNING", finishedAt: null };
+    snapshot.run = next;
+    snapshot.runs.push(next);
+    snapshot.logs.push(logEntry(9, { runId: next.id, message: "Auto process started" }));
+    await ui.context.loadAutoProcess();
+    assert.equal(actions.hidden, true);
+    assert.equal(actions.children.length, 0);
+    assert.equal(feedback.hidden, true);
+    assert.equal(runGroup(ui, olderRunId).children[2].hidden, true);
+    assert.equal(runGroup(ui, next.id).children[2].hidden, true);
 });
 
 test("Auto merge actions stay hidden without PRs or for non-completed runs", async () => {
