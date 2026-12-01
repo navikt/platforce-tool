@@ -281,17 +281,12 @@ function updateAutoMergeActions(group, run, entries) {
     if (group.mergeCommand === command) return;
     group.mergeCommand = command;
     group.mergeActions.replaceChildren();
+    group.mergeFeedback.replaceChildren();
+    group.mergeFeedback.hidden = true;
     group.mergeActions.hidden = !command;
     if (!command) return;
-    const feedback = document.createElement("span");
-    feedback.className = "deployment-copy-feedback";
-    feedback.setAttribute("role", "status");
-    feedback.setAttribute("aria-live", "polite");
-    feedback.hidden = true;
-    const button = deploymentCopyButton("gh", command, feedback, null, "Copy squash merge commands for this Auto process");
-    const description = document.createElement("span");
-    description.textContent = "Squash auto-merge PRs. Prompts before bypassing branch protections; stops on the first failure.";
-    group.mergeActions.append(button, description, feedback);
+    const button = deploymentCopyButton("gh", command, group.mergeFeedback, null, "Copy squash merge commands for this Auto process");
+    group.mergeActions.appendChild(button);
 }
 
 function autoLogReport(text) {
@@ -393,8 +388,13 @@ function createAutoRunGroup(run) {
     const mergeActions = document.createElement("div");
     mergeActions.className = "auto-merge-actions";
     mergeActions.hidden = true;
-    section.append(details, remove, mergeActions);
-    return { section, details, heading, body, remove, mergeActions, headerKey: null };
+    const mergeFeedback = document.createElement("div");
+    mergeFeedback.className = "deployment-copy-feedback";
+    mergeFeedback.setAttribute("role", "status");
+    mergeFeedback.setAttribute("aria-live", "polite");
+    mergeFeedback.hidden = true;
+    section.append(details, remove, mergeActions, mergeFeedback);
+    return { section, details, heading, body, remove, mergeActions, mergeFeedback, headerKey: null };
 }
 
 function updateAutoRunButtons() {

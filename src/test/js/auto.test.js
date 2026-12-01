@@ -505,11 +505,16 @@ test("completed Auto runs expose a stable gh copy button scoped to their dedupli
     await ui.context.loadAutoProcess();
     const actions = runGroup(ui, olderRunId).children[2];
     assert.equal(actions.hidden, false);
-    const [button, description, feedback] = actions.children;
+    const [button] = actions.children;
+    const feedback = runGroup(ui, olderRunId).children[3];
+    assert.equal(actions.children.length, 1);
     assert.equal(button.textContent, "gh");
     assert.equal(button.children[0].src, "/internal/gui/icons/files.svg");
     assert.match(button.attributes["aria-label"], /Copy squash merge commands for this Auto process/);
-    assert.match(description.textContent, /Prompts before bypassing/);
+    assert.doesNotMatch(runGroup(ui, olderRunId).textContent, /Squash auto-merge PRs/);
+    const css = readFileSync(resolve(__dirname, "../../main/resources/gui/styles.css"), "utf8");
+    assert.match(css, /\.auto-merge-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*8px;[^}]*right:\s*48px;/);
+    assert.match(css, /\.auto-run-summary\s*\{[^}]*padding:\s*12px 124px 12px 14px;/);
     await button.onclick();
     assert.equal((copied.match(/gh pr merge/g) || []).length, 1);
     assert.match(copied, /https:\/\/github.com\/example\/first\/pull\/12/);
@@ -542,10 +547,11 @@ test("Auto merge clipboard failures show the manual command and preserve the cop
     ui.context.navigator = { clipboard: { writeText: async () => { throw new Error("Permission denied"); } } };
     await ui.context.loadAutoProcess();
     const actions = runGroup(ui, "run-1").children[2];
+    const feedback = runGroup(ui, "run-1").children[3];
     await actions.children[0].onclick();
-    assert.match(actions.children[2].textContent, /Could not copy to clipboard. Copy manually:/);
-    assert.match(actions.children[2].textContent, /gh pr merge/);
-    assert.equal(actions.children[2].hidden, false);
+    assert.match(feedback.textContent, /Could not copy to clipboard. Copy manually:/);
+    assert.match(feedback.textContent, /gh pr merge/);
+    assert.equal(feedback.hidden, false);
     assert.equal(actions.children[0].disabled, undefined);
 });
 

@@ -132,7 +132,7 @@ body {
 
 .auto-run-summary {
     cursor: pointer;
-    padding: 12px 48px 12px 14px;
+    padding: 12px 124px 12px 14px;
     background: #f5f7f9;
     font-size: 13px;
 }
@@ -165,13 +165,13 @@ body {
 }
 
 .auto-merge-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+    position: absolute;
+    top: 8px;
+    right: 48px;
+}
+
+.auto-run > .deployment-copy-feedback {
     padding: 10px 14px;
-    font-size: 12px;
-    color: #607080;
 }
 
 .auto-merge-actions[hidden] {
