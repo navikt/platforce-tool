@@ -163,6 +163,49 @@ class SlackAutoReporterTest {
     }
 
     @Test
+    fun `PR notification links to the exact Auto run for copying merge commands`() {
+        val runId = "11111111-1111-4111-8111-111111111111"
+        val reporter =
+            SlackAutoReporter(
+                client { payload ->
+                    val actions =
+                        payload
+                            .getAsJsonArray("attachments")
+                            .single()
+                            .asJsonObject
+                            .getAsJsonArray("blocks")
+                            .last()
+                            .asJsonObject
+                            .getAsJsonArray("elements")
+                    assertEquals(2, actions.size())
+                    val copy = actions[1].asJsonObject
+                    assertEquals("Copy gh merge all command", copy["text"].asJsonObject["text"].asString)
+                    assertEquals("copy_gh", copy["action_id"].asString)
+                    assertEquals("$gui?autoMergeRun=$runId&autoCopyGh=1", copy["url"].asString)
+                    assertFalse(copy.has("value"))
+                    200 to "ok"
+                },
+                webhook,
+                gui,
+            )
+        reporter.report(AutoRunNotification(pullRequests = listOf("https://github.com/example/repo/pull/42"), runId = runId))
+    }
+
+    @Test
+    fun `vulnerability reports never offer a merge command even with a run ID`() {
+        val reporter =
+            SlackAutoReporter(
+                client { payload ->
+                    assertFalse(payload.toString().contains("copy_gh"))
+                    200 to "ok"
+                },
+                webhook,
+                gui,
+            )
+        reporter.report(AutoRunNotification(vulnerabilitiesFound = true, runId = "run-1"))
+    }
+
+    @Test
     fun `empty runs do not post and HTTP rejection or unexpected Slack responses fail explicitly without secrets`() {
         val quiet = SlackAutoReporter(client { error("No request expected") }, webhook, gui)
         quiet.report(AutoRunNotification())

@@ -251,9 +251,11 @@ function deploymentCopyButton(label, text, feedback, repository, accessibleLabel
         try {
             await navigator.clipboard.writeText(text);
             showDeploymentFeedback(feedback, `${text} copied into clipboard`);
+            return true;
         } catch (failure) {
             console.error("Could not copy text", failure);
             showDeploymentFeedback(feedback, `Could not copy to clipboard. Copy manually: ${text}`, false);
+            return false;
         }
     };
     return button;

@@ -195,7 +195,7 @@ class AutoProcessTest {
                 })
             service.start("alice")
             executor.runNext()
-            assertEquals(listOfNotNull(expected), notifications)
+            assertEquals(listOfNotNull(expected?.copy(runId = store.snapshot().run?.id)), notifications)
         }
     }
 

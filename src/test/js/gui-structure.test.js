@@ -18,6 +18,7 @@ function browser(fetch) {
         if (!elements.has(id)) {
             elements.set(id, {
                 style: {},
+                dataset: {},
                 listeners: {},
                 replaceChildren() {},
                 classList: { toggle() {} },
@@ -250,6 +251,27 @@ test("feature files have no startup side effects and bootstrap exposes all inlin
     assert.equal(autoLoads, 2);
     app.element("refreshDeployments").listeners.click();
     assert.equal(deploymentLoads, 2);
+});
+
+test("bootstrap opens the Auto tab immediately for a Slack merge link", async () => {
+    const calls = [];
+    const app = browser(async url => {
+        calls.push(url);
+        if (url === "/internal/selectedTeam") return new Promise(() => {});
+        if (url === "/internal/api/auto-repositories") return { ok: true, json: async () => ({ repositories: [] }) };
+        assert.equal(url, "/internal/api/auto/status");
+        return { ok: true, json: async () => ({ run: null, runs: [], logs: [] }) };
+    });
+    app.context.location = { search: "?autoMergeRun=run-1&autoCopyGh=1" };
+    app.context.URLSearchParams = URLSearchParams;
+    const tab = app.tabs.find(tab => tab.dataset.tab === "auto");
+    tab.click = () => tab.listeners.click();
+    loadGuiScripts(app.context);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.element("autoTab").style.display, "block");
+    assert.equal(app.element("scannerTab").style.display, "none");
+    assert.ok(calls.includes("/internal/api/auto/status"));
+    assert.match(app.element("autoMergeLinkStatus").textContent, /unavailable or has been removed/);
 });
 
 test("bootstrap preserves startup order, selected team, cached security and uncached repository reads", async () => {

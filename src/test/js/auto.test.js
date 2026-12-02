@@ -45,6 +45,8 @@ function app(fetch, confirmedIdle = true) {
             },
             replaceChildren(...children) { this.textContent = ""; this.append(...children); },
             setAttribute(key, value) { this.attributes[key] = value; },
+            focus() { this.focusCount = (this.focusCount || 0) + 1; },
+            scrollIntoView() { this.scrollCount = (this.scrollCount || 0) + 1; },
             addEventListener(event, listener) { this.listeners[event] = listener; }
         };
         created.push(node);
@@ -63,6 +65,7 @@ function app(fetch, confirmedIdle = true) {
         },
         console: { error() {} },
         URL,
+        URLSearchParams,
         setTimeout: (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
         clearTimeout: id => timers.delete(id),
         fetch
@@ -70,6 +73,7 @@ function app(fetch, confirmedIdle = true) {
     for (const file of ["state", "shared", "api", "deployments", "auto"]) {
         vm.runInContext(readFileSync(resolve(__dirname, `../../main/resources/gui/js/${file}.js`), "utf8"), context);
     }
+    context.window = context;
     if (confirmedIdle) vm.runInContext("autoProcessStatusLoaded = true", context);
     return { context, get, created, timers, value: expression => vm.runInContext(expression, context) };
 }
@@ -546,6 +550,120 @@ test("Auto merge actions stay hidden without PRs or for non-completed runs", asy
         const ui = app(async () => ({ ok: true, json: async () => snapshot }));
         await ui.context.loadAutoProcess();
         assert.equal(runGroup(ui, "run-1").children[2].hidden, true);
+    }
+});
+
+test("Slack gh link selects Auto and focuses only the matching run copy button without copying automatically", async () => {
+    const snapshot = processSnapshot("COMPLETED", [logEntry(1, { url: "https://github.com/example/repo/pull/42" })]);
+    const ui = app(async () => ({ ok: true, json: async () => snapshot }));
+    let selected = 0;
+    let copies = 0;
+    const query = ui.context.document.querySelectorAll;
+    ui.context.document.querySelectorAll = selector => selector === ".tab"
+        ? [{ dataset: { tab: "auto" }, click() { selected++; } }] : query(selector);
+    ui.context.location = { search: "?autoMergeRun=run-1" };
+    ui.context.navigator = { clipboard: { writeText: async () => { copies++; } } };
+    ui.context.initializeAutoMergeLink();
+    assert.equal(selected, 1);
+    await ui.context.loadAutoProcess();
+    const group = runGroup(ui, "run-1");
+    const button = group.children[2].children[0];
+    assert.equal(group.children[0].open, true);
+    assert.equal(button.focusCount, 1);
+    assert.equal(button.scrollCount, 1);
+    assert.equal(copies, 0);
+    assert.match(ui.get("autoMergeLinkStatus").textContent, /Click gh to copy/);
+    await ui.context.loadAutoProcess();
+    assert.equal(button.focusCount, 1);
+    await button.onclick();
+    assert.equal(copies, 1);
+    const next = { ...snapshot.run, id: "run-2" };
+    snapshot.run = next;
+    snapshot.runs.push(next);
+    snapshot.logs.push(logEntry(2, { runId: next.id, url: "https://github.com/example/other/pull/55" }));
+    await ui.context.loadAutoProcess();
+    assert.equal(group.children[2].hidden, true);
+    assert.equal(runGroup(ui, next.id).children[2].hidden, true);
+    assert.match(ui.get("autoMergeLinkStatus").textContent, /older Auto run/);
+    assert.equal(copies, 1);
+});
+
+test("stale missing failed and empty Slack gh links fail explicitly without offering another run's merge command", async () => {
+    for (const [runId, status, hasPr, message] of [
+        [olderRunId, "COMPLETED", true, /older Auto run/],
+        ["deleted-run", "COMPLETED", true, /unavailable or has been removed/],
+        [latestRunId, "FAILED", true, /has not completed successfully/],
+        [latestRunId, "COMPLETED", false, /no pull requests to merge/]
+    ]) {
+        const snapshot = historySnapshot();
+        snapshot.run.status = status;
+        if (hasPr) snapshot.logs.push(logEntry(5, { runId: latestRunId, url: "https://github.com/example/repo/pull/42" }));
+        const ui = app(async () => ({ ok: true, json: async () => snapshot }));
+        let copies = 0;
+        ui.context.navigator = { clipboard: { writeText: async () => { copies++; } } };
+        ui.context.location = { search: `?autoMergeRun=${runId}&autoCopyGh=1` };
+        ui.context.initializeAutoMergeLink();
+        await ui.context.loadAutoProcess();
+        assert.equal(ui.get("autoMergeLinkStatus").hidden, false);
+        assert.match(ui.get("autoMergeLinkStatus").textContent, message);
+        assert.equal(runGroup(ui, latestRunId).children[2].hidden, true);
+        assert.equal(runGroup(ui, olderRunId).children[2].hidden, true);
+        assert.equal(copies, 0);
+    }
+});
+
+test("Slack auto-copy confirms success only after clipboard acceptance and does not repeat on polling", async () => {
+    const snapshot = processSnapshot("COMPLETED", [logEntry(1, { url: "https://github.com/example/repo/pull/42" })]);
+    const ui = app(async () => ({ ok: true, json: async () => snapshot }));
+    let copied;
+    let complete;
+    let copies = 0;
+    ui.context.navigator = { clipboard: { writeText: text => {
+        copies++;
+        copied = text;
+        return new Promise(resolve => { complete = resolve; });
+    } } };
+    ui.context.location = { search: "?autoMergeRun=run-1&autoCopyGh=1" };
+    ui.context.initializeAutoMergeLink();
+    const pending = ui.context.loadAutoProcess();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(copies, 1);
+    assert.match(ui.get("autoMergeLinkStatus").textContent, /Copying merge command/);
+    assert.doesNotMatch(ui.get("autoMergeLinkStatus").textContent, /copied to clipboard/);
+    complete();
+    await pending;
+    assert.match(copied, /gh pr merge 'https:\/\/github.com\/example\/repo\/pull\/42'/);
+    assert.match(ui.get("autoMergeLinkStatus").textContent, /Merge command copied to clipboard/);
+    await ui.context.loadAutoProcess();
+    assert.equal(copies, 1);
+    assert.match(ui.get("autoMergeLinkStatus").textContent, /Merge command copied to clipboard/);
+});
+
+test("blocked or unavailable automatic clipboard copying retains a focused manual fallback without retry loops", async () => {
+    for (const available of [true, false]) {
+        const snapshot = processSnapshot("COMPLETED", [logEntry(1, { url: "https://github.com/example/repo/pull/42" })]);
+        const ui = app(async () => ({ ok: true, json: async () => snapshot }));
+        let attempts = 0;
+        ui.context.navigator = available ? { clipboard: { writeText: async () => {
+            attempts++;
+            throw new Error("User gesture required");
+        } } } : {};
+        ui.context.location = { search: "?autoMergeRun=run-1&autoCopyGh=1" };
+        ui.context.initializeAutoMergeLink();
+        await ui.context.loadAutoProcess();
+        const group = runGroup(ui, "run-1");
+        const button = group.children[2].children[0];
+        assert.equal(button.focusCount, 1);
+        assert.match(ui.get("autoMergeLinkStatus").textContent, /blocked or unavailable. Click gh to retry/);
+        assert.match(group.children[3].textContent, /Could not copy to clipboard. Copy manually:/);
+        await ui.context.loadAutoProcess();
+        assert.equal(attempts, available ? 1 : 0);
+        ui.context.navigator = { clipboard: { writeText: async () => { attempts++; } } };
+        await button.onclick();
+        assert.equal(attempts, available ? 2 : 1);
+        assert.match(ui.get("autoMergeLinkStatus").textContent, /Merge command copied to clipboard/);
+        await ui.context.loadAutoProcess();
+        assert.match(ui.get("autoMergeLinkStatus").textContent, /Merge command copied to clipboard/);
     }
 });
 

@@ -131,6 +131,10 @@ let autoProcessRun = null;
 let autoProcessStatusLoaded = false;
 let autoRenderedStep = null;
 let autoRenderedLatestRun = null;
+let autoMergeLinkRun = null;
+let autoMergeLinkFocused = false;
+let autoMergeLinkCopy = false;
+let autoMergeLinkCopyState = null;
 const autoLogEntries = new Map();
 const autoLogNodes = new Map();
 const autoRuns = new Map();
@@ -277,7 +281,8 @@ function autoMergeCommand(entries) {
 }
 
 function updateAutoMergeActions(group, run, entries) {
-    const command = run.id === autoProcessRun?.id && run.status === "COMPLETED" ? autoMergeCommand(entries) : "";
+    const command = run.id === autoProcessRun?.id && run.status === "COMPLETED" &&
+        (autoMergeLinkRun === null || autoMergeLinkRun === run.id) ? autoMergeCommand(entries) : "";
     if (group.mergeCommand === command) return;
     group.mergeCommand = command;
     group.mergeActions.replaceChildren();
@@ -286,7 +291,65 @@ function updateAutoMergeActions(group, run, entries) {
     group.mergeActions.hidden = !command;
     if (!command) return;
     const button = deploymentCopyButton("gh", command, group.mergeFeedback, null, "Copy squash merge commands for this Auto process");
+    const copy = button.onclick;
+    button.onclick = async () => {
+        const copied = await copy();
+        if (autoMergeLinkRun === run.id && autoProcessRun?.id === run.id && !group.mergeActions.hidden) {
+            autoMergeLinkCopyState = copied ? "copied" : "blocked";
+            document.getElementById("autoMergeLinkStatus").textContent = copied
+                ? "Merge command copied to clipboard. Paste it into your terminal to run it."
+                : "Clipboard copy was blocked or unavailable. Click gh to retry, or copy the command manually from the message below.";
+        }
+        return copied;
+    };
     group.mergeActions.appendChild(button);
+}
+
+function initializeAutoMergeLink() {
+    if (!window.location?.search) return;
+    const query = new URLSearchParams(window.location.search);
+    autoMergeLinkRun = query.get("autoMergeRun");
+    autoMergeLinkCopy = query.get("autoCopyGh") === "1";
+    if (autoMergeLinkRun === null) return;
+    document.querySelectorAll(".tab").forEach(tab => {
+        if (tab.dataset.tab === "auto") tab.click();
+    });
+}
+
+async function updateAutoMergeLink() {
+    if (autoMergeLinkRun === null) return;
+    const status = document.getElementById("autoMergeLinkStatus");
+    status.hidden = false;
+    if (!autoRuns.has(autoMergeLinkRun)) {
+        status.textContent = "The Auto run linked from Slack is unavailable or has been removed. No merge command was copied.";
+    } else if (autoProcessRun?.id !== autoMergeLinkRun) {
+        status.textContent = "This Slack link refers to an older Auto run. Merge commands are available only for the latest run. No merge command was copied.";
+    } else if (autoProcessRun.status !== "COMPLETED") {
+        status.textContent = "The Auto run linked from Slack has not completed successfully. No merge command is available.";
+    } else {
+        const group = autoRunNodes.get(autoMergeLinkRun);
+        const button = group?.mergeActions.children[0];
+        if (!button) {
+            status.textContent = "The Auto run linked from Slack has no pull requests to merge.";
+            return;
+        }
+        status.textContent = autoMergeLinkCopyState === "copied"
+            ? "Merge command copied to clipboard. Paste it into your terminal to run it."
+            : autoMergeLinkCopyState === "blocked"
+                ? "Clipboard copy was blocked or unavailable. Click gh to retry, or copy the command manually from the message below."
+                : "Click gh to copy this Auto run's merge command.";
+        if (!autoMergeLinkFocused) {
+            group.details.open = true;
+            button.focus();
+            button.scrollIntoView({ block: "center" });
+            autoMergeLinkFocused = true;
+        }
+        if (autoMergeLinkCopy && autoMergeLinkCopyState === null) {
+            autoMergeLinkCopyState = "pending";
+            status.textContent = "Copying merge command to clipboard...";
+            await button.onclick();
+        }
+    }
 }
 
 function autoLogReport(text) {
@@ -502,6 +565,7 @@ async function deleteAutoRun(id) {
         autoRunNodes.get(id)?.section.remove();
         autoRunNodes.delete(id);
         renderAutoProcess();
+        await updateAutoMergeLink();
         document.getElementById("autoProcessError").textContent = "";
     } catch (failure) {
         console.error("Could not delete Auto process", failure);
@@ -599,6 +663,7 @@ async function loadAutoProcess() {
         autoRuns.forEach((run, id) => { if (!runs.has(id)) autoRuns.delete(id); });
         autoProcessStatusLoaded = true;
         renderAutoProcess();
+        await updateAutoMergeLink();
         document.getElementById("autoProcessError").textContent = "";
     } catch (failure) {
         autoProcessStatusLoaded = false;

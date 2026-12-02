@@ -143,6 +143,7 @@ document.addEventListener("click", event => {
 });
 
 async function init() {
+    initializeAutoMergeLink();
     selectedTeam = await loadSelectedTeam();
     startAutoProcessPolling();
 

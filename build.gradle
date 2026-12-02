@@ -90,6 +90,15 @@ tasks.register('runLocalFrontend', JavaExec) {
     workingDir = projectDir
 }
 
+tasks.register('runSlackPreview', JavaExec) {
+    group = 'application'
+    description = 'Preview real Slack reporter payloads locally using synthetic data, without sending Slack messages.'
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'no.nav.platforce.tool.devtools.SlackPreviewMainKt'
+    workingDir = projectDir
+}
+
 kotlin {
     jvmToolchain(21)
 }

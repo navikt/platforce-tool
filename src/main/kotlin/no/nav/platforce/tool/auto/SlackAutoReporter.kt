@@ -11,6 +11,7 @@ import java.time.Duration
 data class AutoRunNotification(
     val vulnerabilitiesFound: Boolean = false,
     val pullRequests: List<String> = emptyList(),
+    val runId: String? = null,
 )
 
 class SlackAutoReporter(
@@ -58,6 +59,20 @@ class SlackAutoReporter(
                 }
             }
         val pages = buttons.chunked(25).chunked(47).ifEmpty { listOf(emptyList()) }
+        val guiButtons =
+            listOf(button(if (warning) "Review vulnerabilities" else "Open Platforce Tool", guiUrl, "open_gui")) +
+                if (!warning && notification.runId != null) {
+                    val mergeUrl =
+                        requireNotNull(guiUrl.toHttpUrlOrNull()) { "Invalid Platforce Tool GUI URL" }
+                            .newBuilder()
+                            .setQueryParameter("autoMergeRun", notification.runId)
+                            .setQueryParameter("autoCopyGh", "1")
+                            .build()
+                            .toString()
+                    listOf(button("Copy gh merge all command", mergeUrl, "copy_gh"))
+                } else {
+                    emptyList()
+                }
         pages.forEachIndexed { index, page ->
             if (index > 0) Thread.sleep(1000)
             val pageTitle = title + if (pages.size > 1) " (${index + 1}/${pages.size})" else ""
@@ -65,7 +80,7 @@ class SlackAutoReporter(
                 page.map { mapOf("type" to "actions", "elements" to it) } +
                     mapOf(
                         "type" to "actions",
-                        "elements" to listOf(button(if (warning) "Review vulnerabilities" else "Open Platforce Tool", guiUrl, "open_gui")),
+                        "elements" to guiButtons,
                     )
             val payload =
                 mapOf(

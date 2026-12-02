@@ -113,7 +113,7 @@ class AutoProcessService(
         notification: AutoRunNotification,
     ) {
         try {
-            notify(notification)
+            notify(notification.copy(runId = run.id))
         } catch (failure: Exception) {
             if (failure is InterruptedException) Thread.currentThread().interrupt()
             log.error {
