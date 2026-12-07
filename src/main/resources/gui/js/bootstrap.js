@@ -46,6 +46,9 @@ document
             document.getElementById("deploymentsTab").style.display =
                 selected === "deployments" ? "block" : "none";
             if (selected === "deployments") loadDeployments();
+            document.getElementById("workflowStatsTab").style.display =
+                selected === "workflowStats" ? "block" : "none";
+            if (selected === "workflowStats") loadWorkflowStats();
 
             document
                 .getElementById("scannerTab")
@@ -73,6 +76,15 @@ document
 
 document.getElementById("refreshDeployments")
     .addEventListener("click", () => loadDeployments(true));
+
+document.getElementById("refreshWorkflowStats")
+    .addEventListener("click", loadWorkflowStats);
+
+document.getElementById("workflowStatsDays")
+    .addEventListener("change", loadWorkflowStats);
+
+document.getElementById("collectWorkflowStats")
+    .addEventListener("click", collectWorkflowStats);
 
 document.getElementById("refreshAutoRepositories")
     .addEventListener("click", refreshAutoTab);

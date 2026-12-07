@@ -55,6 +55,11 @@ import no.nav.platforce.tool.targets.targetVersionsRoutes
 import no.nav.platforce.tool.targets.upgradeSecurityRoutes
 import no.nav.platforce.tool.user.selectedTeamRoutes
 import no.nav.platforce.tool.user.withUserCacheControl
+import no.nav.platforce.tool.workflowstats.DatabaseWorkflowStatsStore
+import no.nav.platforce.tool.workflowstats.GithubWorkflowRunsClient
+import no.nav.platforce.tool.workflowstats.WorkflowStatsService
+import no.nav.platforce.tool.workflowstats.deployedRepositories
+import no.nav.platforce.tool.workflowstats.workflowStatsRoutes
 import okhttp3.OkHttpClient
 import org.http4k.core.HttpHandler
 import org.http4k.core.Method
@@ -69,12 +74,15 @@ import java.io.File
 import java.nio.file.Path
 
 class Application {
+    private val workflowStatsStore = DatabaseWorkflowStatsStore()
+
     init {
         PostgresDatabase.createIgnoredDependenciesTable()
         PostgresDatabase.createIgnoredNotesTable()
         PostgresDatabase.createDeploymentRefreshMarkerTable()
         PostgresDatabase.createAutoRepositoriesTable()
         PostgresDatabase.createAutoProcessTables()
+        workflowStatsStore.createTables()
     }
 
     private val log = KotlinLogging.logger { }
@@ -216,6 +224,20 @@ class Application {
     private val naisClient = NaisConsoleClient(httpClient)
     private val repositoryViewService = RepositoryViewService()
 
+    private val workflowStatsService =
+        WorkflowStatsService(
+            GithubWorkflowRunsClient(githubTokenHandler, httpClient),
+            workflowStatsStore,
+            repositories = {
+                deployedRepositories(
+                    users = PostgresDatabase::getUniqueUsers,
+                    deployments = naisClient::getRunningDeployments,
+                    accessible = githubClient::listRepositories,
+                    ignored = PostgresDatabase::getIgnoredRepositories,
+                )
+            },
+        )
+
     fun api(): HttpHandler =
         routes(
             *internalRoutes(resolutionDebugFiles).toTypedArray(),
@@ -244,6 +266,7 @@ class Application {
             *deploymentsRoutes(naisClient, githubClient).toTypedArray(),
             *deploymentRefreshRoutes().toTypedArray(),
             *repositoryViewRoutes(naisClient, githubClient, dependencyScanViewService, repositoryViewService).toTypedArray(),
+            *workflowStatsRoutes(workflowStatsService).toTypedArray(),
         ).withUserCacheControl()
 
     fun start() {
@@ -251,5 +274,6 @@ class Application {
         val dir = File("/tmp/files")
         dir.mkdirs()
         apiServer(8080).start()
+        workflowStatsService.startScheduler()
     }
 }

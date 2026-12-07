@@ -39,6 +39,10 @@ import no.nav.platforce.tool.targets.preservingIgnoredDependencies
 import no.nav.platforce.tool.targets.snapshot
 import no.nav.platforce.tool.targets.withoutIgnoredDependencies
 import no.nav.platforce.tool.workflows.RecordingGithubClient
+import no.nav.platforce.tool.workflowstats.MemoryWorkflowStatsStore
+import no.nav.platforce.tool.workflowstats.SyntheticWorkflowRunsClient
+import no.nav.platforce.tool.workflowstats.WorkflowStatsService
+import no.nav.platforce.tool.workflowstats.workflowStatsRoutes
 import org.apache.maven.artifact.versioning.ComparableVersion
 import org.http4k.core.HttpHandler
 import org.http4k.core.Method
@@ -75,6 +79,12 @@ class LocalFrontendApi(
     private var nodeSecurityReadyAt: Long? = null
     private val upgradeScans = mutableMapOf<String, Long>()
     private var deploymentRefreshAfter: Instant? = null
+    private val workflowStats =
+        WorkflowStatsService(
+            SyntheticWorkflowRunsClient(),
+            MemoryWorkflowStatsStore(),
+            { setOf("demo/orders", "demo/customer-api") },
+        ).also { it.collectNow() }
     private val autoRepositories = mutableSetOf<String>()
     private val ignoredNotes =
         mutableMapOf(
@@ -227,6 +237,7 @@ class LocalFrontendApi(
                 },
                 authenticate = {},
             ).toTypedArray(),
+            *workflowStatsRoutes(workflowStats, username = { "local" }).toTypedArray(),
             "/" bind Method.GET to { Response(Status.FOUND).header("Location", "/internal/gui") },
             "/internal/api/deployments/refresh-marker" bind Method.GET to { deploymentRefreshMarkerResponse(deploymentRefreshAfter) },
             "/internal/api/deployments/refresh-marker" bind Method.POST to {

@@ -8,7 +8,7 @@ const { html, scripts, loadGuiScripts } = require("./gui-scripts");
 function browser(fetch) {
     const elements = new Map();
     const documentListeners = [];
-    const tabs = ["scanner", "targets", "ignored", "auto", "deployments"].map(tab => ({
+    const tabs = ["scanner", "targets", "ignored", "auto", "deployments", "workflowStats"].map(tab => ({
         dataset: { tab },
         classList: { add() {}, remove() {} },
         listeners: {},
@@ -62,6 +62,7 @@ test("HTML loads every frontend feature file once, with shared definitions first
         "js/scan-status.js",
         "js/ignored.js",
         "js/deployments.js",
+        "js/workflow-stats.js",
         "js/bootstrap.js"
     ]);
     const files = readdirSync(resolve(__dirname, "../../main/resources/gui/js"))
@@ -234,12 +235,14 @@ test("feature files have no startup side effects and bootstrap exposes all inlin
     let deploymentLoads = 0;
     let autoLoads = 0;
     let ignoredNoteLoads = 0;
+    let workflowStatsLoads = 0;
+    app.context.loadWorkflowStats = () => workflowStatsLoads++;
     app.context.loadDeployments = () => deploymentLoads++;
     app.context.loadAutoRepositories = () => autoLoads++;
     app.context.loadIgnoredNotes = () => ignoredNoteLoads++;
     for (const tab of app.tabs) {
         tab.listeners.click();
-        for (const name of ["scanner", "targets", "ignored", "auto", "deployments"]) {
+        for (const name of ["scanner", "targets", "ignored", "auto", "deployments", "workflowStats"]) {
             assert.equal(app.element(`${name}Tab`).style.display,
                 name === tab.dataset.tab ? "block" : "none");
         }
@@ -247,6 +250,8 @@ test("feature files have no startup side effects and bootstrap exposes all inlin
     assert.equal(deploymentLoads, 1);
     assert.equal(autoLoads, 1);
     assert.equal(ignoredNoteLoads, 1);
+    assert.equal(workflowStatsLoads, 1);
+    assert.equal(app.element("collectWorkflowStats").listeners.click, app.context.collectWorkflowStats);
     app.element("refreshAutoRepositories").listeners.click();
     assert.equal(autoLoads, 2);
     app.element("refreshDeployments").listeners.click();

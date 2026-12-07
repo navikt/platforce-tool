@@ -2176,3 +2176,72 @@ button:hover {
 .hidden {
     display: none;
 }
+
+.workflow-stats-description {
+    color: #555;
+    font-size: 13px;
+    margin: 0 0 10px;
+}
+
+.workflow-stats-repository {
+    padding: 12px 16px;
+}
+
+.workflow-stats-repository h2 {
+    font-size: 15px;
+    margin: 0 0 8px;
+}
+
+.workflow-stats-table {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+.workflow-stats-table th,
+.workflow-stats-table td {
+    padding: 4px 12px 4px 0;
+    text-align: left;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.workflow-stats-table tbody th {
+    font-weight: 500;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.workflow-stats-table thead th {
+    color: #555;
+    font-weight: 500;
+    border-bottom: 1px solid #eee;
+}
+
+.workflow-stats-trend {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 24px;
+}
+
+.workflow-stats-bar {
+    display: inline-block;
+    width: 6px;
+    min-height: 1px;
+    background: #6b8fd6;
+    border-radius: 1px;
+}
+
+.workflow-stats-bar.failed {
+    background: #d65c5c;
+}
+
+.workflow-stats-jobs {
+    margin-top: 8px;
+    font-size: 13px;
+}
+
+.workflow-stats-jobs summary {
+    cursor: pointer;
+    color: #1f2a44;
+}
