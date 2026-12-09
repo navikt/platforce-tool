@@ -84,6 +84,7 @@ class LocalFrontendApi(
             SyntheticWorkflowRunsClient(),
             MemoryWorkflowStatsStore(),
             { setOf("demo/orders", "demo/customer-api") },
+            metrics = { _, _ -> },
         ).also { it.collectNow() }
     private val autoRepositories = mutableSetOf<String>()
     private val ignoredNotes =

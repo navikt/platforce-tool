@@ -104,6 +104,7 @@ class WorkflowStatsTest {
                     runId: Long,
                 ) = listOf(job(runId * 10, runId, repository))
             }
+        val observed = mutableListOf<Long>()
         val service =
             WorkflowStatsService(
                 client,
@@ -111,6 +112,7 @@ class WorkflowStatsTest {
                 { setOf("example/app", "example/broken") },
                 Clock.fixed(Instant.parse("2026-12-07T10:00:00Z"), WORKFLOW_STATS_ZONE),
                 backfillDays = 2,
+                metrics = { runs, _ -> observed += runs.map { it.id } },
             )
 
         service.collectNow()
@@ -122,6 +124,7 @@ class WorkflowStatsTest {
         assertEquals(setOf("example/app" to day, "example/app" to day.minusDays(1)), store.covered)
         assertEquals(1, store.runs.size)
         assertEquals(1, store.jobs.size)
+        assertEquals(store.runs.map { it.id }, observed)
         val status = service.status()
         assertFalse(status.running)
         assertEquals(2, status.repositoriesDone)
@@ -174,6 +177,39 @@ class WorkflowStatsTest {
         assertNull(workflow.daily.first().medianSeconds)
         assertEquals(120L, workflow.daily.last().medianSeconds)
         assertEquals(listOf("build"), workflow.jobs.map { it.name })
+    }
+
+    @Test
+    fun `legacy metrics use the retired webhook labels and observe jobs before their run in completion order`() {
+        val later = run(2, "example/app", day, seconds = 300).copy(updatedAt = Instant.parse("2026-12-06T12:00:00Z"))
+        val earlier = run(1, "example/app", day, seconds = 120).copy(branch = null, conclusion = null, event = "")
+        val unfinished = job(12, 1, "example/app", name = "never-started").copy(startedAt = null)
+        val observations =
+            legacyWorkflowObservations(
+                listOf(later, earlier),
+                listOf(job(11, 1, "example/app", name = "deploy"), unfinished, job(21, 2, "example/app", conclusion = "failure")),
+            )
+
+        assertEquals(
+            listOf(
+                LegacyWorkflowObservation.Job("app", "unknown-branch", "deploy", "Deploy", "success", 30),
+                LegacyWorkflowObservation.Run(
+                    "app",
+                    "unknown-branch",
+                    "Deploy",
+                    "unknown-event",
+                    "unknown-conclusion",
+                    ".github/workflows/deploy.yml",
+                    120,
+                ),
+                LegacyWorkflowObservation.Job("app", "main", "build", "Deploy", "failure", 30),
+            ),
+            observations.take(3),
+        )
+        assertEquals(
+            LegacyWorkflowObservation.Run("app", "main", "Deploy", "push", "success", ".github/workflows/deploy.yml", 18000),
+            observations.last(),
+        )
     }
 
     @Test

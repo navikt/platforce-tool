@@ -20,6 +20,43 @@ object Metrics {
 
     val apiCalls: Counter = registerLabelCounter("api_calls", "ingress")
 
+    private val latestJobDuration =
+        registerLabelGauge("latest_job_duration", "repo", "branch", "name", "workflow_name", "conclusion")
+
+    private val jobsDurationSummary =
+        registerLabelSummary("job_duration_summary", "repo", "branch", "name", "workflow_name", "conclusion")
+
+    private val latestWorkflowDuration =
+        registerLabelGauge("latest_workflow_duration", "repo", "branch", "name", "event", "path", "conclusion")
+
+    private val workflowDurationSummary =
+        registerLabelSummary("workflow_duration_summary", "repo", "branch", "name", "event", "path", "conclusion")
+
+    fun observeJobDuration(
+        repo: String,
+        branch: String,
+        name: String,
+        workflowName: String,
+        conclusion: String,
+        value: Double,
+    ) {
+        jobsDurationSummary.labels(repo, branch, name, workflowName, conclusion).observe(value)
+        latestJobDuration.labels(repo, branch, name, workflowName, conclusion).set(value)
+    }
+
+    fun observeWorkflowDuration(
+        repo: String,
+        branch: String,
+        name: String,
+        event: String,
+        conclusion: String,
+        path: String,
+        value: Double,
+    ) {
+        workflowDurationSummary.labels(repo, branch, name, event, path, conclusion).observe(value)
+        latestWorkflowDuration.labels(repo, branch, name, event, path, conclusion).set(value)
+    }
+
     fun registerForwardedCallHistogram(name: String): Histogram =
         Histogram
             .build()
@@ -35,6 +72,16 @@ object Metrics {
             .name(name)
             .help(name)
             .register()
+
+    fun registerLabelSummary(
+        name: String,
+        vararg labels: String,
+    ) = Summary
+        .build()
+        .name(name)
+        .help(name)
+        .labelNames(*labels)
+        .register()
 
     fun registerGauge(name: String) =
         Gauge

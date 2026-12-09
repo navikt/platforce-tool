@@ -20,6 +20,7 @@ class WorkflowStatsService(
     private val repositories: () -> Set<String>,
     private val clock: Clock = Clock.system(WORKFLOW_STATS_ZONE),
     private val backfillDays: Int = 14,
+    private val metrics: WorkflowMetricsObserver = PrometheusWorkflowMetrics,
     private val dailyAt: LocalTime = LocalTime.of(3, 0),
     private val executor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { runnable -> Thread(runnable, "workflow-stats").apply { isDaemon = true } },
@@ -96,6 +97,11 @@ class WorkflowStatsService(
             val runs = client.listCompletedRuns(repository, day)
             val jobs = runs.flatMap { client.listJobs(repository, it.id) }
             store.save(repository, day, runs, jobs)
+            try {
+                metrics.observe(runs, jobs)
+            } catch (failure: Exception) {
+                log.warn(failure) { "Could not record workflow metrics for $repository on $day" }
+            }
             state.updateAndGet { it.copy(runsCollected = it.runsCollected + runs.size) }
         } catch (failure: Exception) {
             log.warn(failure) { "Could not collect workflow stats for $repository on $day" }
